@@ -329,7 +329,7 @@ def test_watch_rebuilds_on_change(tmp_path, capsys):
     write(tmp_path / "out/doc.fls", f"PWD {tmp_path}\nINPUT doc.tex\nINPUT part.tex\n")
     builds = []
 
-    def build_fn(target):
+    def build_fn(target, cancel):
         builds.append(1)
         if len(builds) == 1:
             # Edited while the first build runs: rebuild right after it
@@ -347,6 +347,64 @@ def test_watch_rebuilds_on_change(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "part.tex changed" in out and "doc.tex changed" in out
     assert "watching 2 file(s)" in out
+
+
+def test_watch_cancels_build_on_change(tmp_path, capsys):
+    from ktex.build import BuildCancelled
+    from ktex.watch import watch
+    t = Target(main="doc.tex", root=str(tmp_path), build_dir="out")
+    write(tmp_path / "doc.tex", "v1")
+    write(tmp_path / "out/doc.fls", f"PWD {tmp_path}\nINPUT doc.tex\n")
+    builds = []
+
+    def build_fn(target, cancel):
+        builds.append(cancel)
+        if len(builds) == 1:
+            # Edited while the first build runs: it is cancelled
+            write(tmp_path / "doc.tex", "v2, longer")
+            assert cancel.wait(5)
+            raise BuildCancelled
+        assert not cancel.is_set()
+        return 0
+
+    assert watch(t, build_fn, interval=0.01, settle=0, sleep=lambda s: None, max_builds=2) == 0
+    assert len(builds) == 2
+    out = capsys.readouterr().out
+    assert "doc.tex changed, build cancelled, restarting" in out
+
+
+@pytest.mark.parametrize("verbose", [False, True])
+def test_run_logged_cancel(tmp_path, verbose):
+    import sys
+    import threading
+    import time
+    from ktex.build import BuildCancelled, run_logged
+    cancel = threading.Event()
+    threading.Timer(0.2, cancel.set).start()
+    start = time.monotonic()
+    with pytest.raises(BuildCancelled):
+        run_logged([sys.executable, "-c", "import time; print('hi', flush=True); time.sleep(30)"],
+                   str(tmp_path / "log"), dict(os.environ), verbose=verbose, cancel=cancel)
+    assert time.monotonic() - start < 10
+    # Already cancelled: nothing is run
+    with pytest.raises(BuildCancelled):
+        run_logged(["false"], str(tmp_path / "log2"), dict(os.environ), cancel=cancel)
+    assert not (tmp_path / "log2").exists()
+
+
+def test_build_cancelled_keeps_pdf_and_skips_report(tmp_path):
+    import threading
+    from ktex.build import BuildCancelled, build
+    write(tmp_path / "doc.tex", "\\documentclass{article}\\begin{document}x\\end{document}\n")
+    write(tmp_path / "doc.pdf", "old")
+    write(tmp_path / "out/doc.log", "old log\n")
+    cancel = threading.Event()
+    cancel.set()
+    t = Target(main="doc.tex", root=str(tmp_path), build_dir="out")
+    with pytest.raises(BuildCancelled):
+        build(t, color=False, cancel=cancel)
+    assert (tmp_path / "doc.pdf").read_text() == "old"
+    assert not (tmp_path / "output.errors.log").exists()
 
 
 # --- Translations ----------------------------------------------------------------

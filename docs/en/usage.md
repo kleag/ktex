@@ -66,8 +66,10 @@ The watched files are the ones the last build read inside the source directory:
 the `INPUT` lines of the `.fls` file that TeX writes with `-recorder` (`.tex`
 files, local classes and packages, images…), plus the bibliography databases
 (even outside the source directory), read by Biber or BibTeX outside TeX. Files of the TeX distribution and files
-produced by the build are not watched. The files are checked twice a second;
-a change made while a build runs triggers another build right after it.
+produced by the build are not watched. The files are checked twice a second.
+A change made while a build runs cancels it: the running LaTeX, Biber or
+BibTeX is stopped, no report is written, the PDF is left untouched, and a new
+build starts.
 
 Limits: a file that the document doesn't read yet (a new chapter that
 `\input` refers to but that doesn't exist) is watched only once a build has

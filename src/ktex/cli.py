@@ -116,7 +116,7 @@ def main(argv=None):
 
     if args.cmd == "build":
         if args.watch:
-            return watch(t, lambda target: build(target, color=_color(args)))
+            return watch(t, lambda target, cancel: build(target, color=_color(args), cancel=cancel))
         return build(t, color=_color(args))
 
     report = os.path.abspath(args.report) if args.cmd == "check" and args.report else None

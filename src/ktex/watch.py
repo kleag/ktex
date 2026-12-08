@@ -8,12 +8,16 @@ outside the source tree.
 The files are polled: a few hundred stat() calls per second cost nothing,
 work everywhere, and survive editors that save by renaming a new file over
 the old one.
+A change made while a build runs cancels it (the running LaTeX, Biber or
+BibTeX is terminated) and starts a new one.
 """
 
 import os
 import re
+import threading
 import time
 
+from .build import BuildCancelled
 from .i18n import _
 
 RE_BCF_DATASOURCE = re.compile(r"<bcf:datasource[^>]*>([^<]+)</bcf:datasource>")
@@ -90,21 +94,67 @@ def changed(before, after):
     return sorted(p for p, v in after.items() if before.get(p, v) != v)
 
 
+def _poll(paths, before, interval, cancel, stop, found):
+    """Set cancel, with the changed files in found, as soon as one of paths
+    differs from the snapshot before (run in a thread until stop is set)."""
+    while not stop.wait(interval):
+        diff = changed(before, snapshot(paths))
+        if diff:
+            found[:] = diff
+            cancel.set()
+            return
+
+
+def _settle(paths, settle, sleep):
+    """Wait until the editor has finished writing."""
+    prev = snapshot(paths)
+    while True:
+        sleep(settle)
+        cur = snapshot(paths)
+        if cur == prev:
+            return
+        prev = cur
+
+
 def watch(t, build_fn, interval=0.5, settle=0.3, sleep=time.sleep, max_builds=None):
-    """Build t with build_fn(t), then rebuild each time one of its source
-    files changes, until Ctrl-C (or max_builds builds, for the tests).
-    Return the exit status of the last build."""
+    """Build t with build_fn(t, cancel), then rebuild each time one of its
+    source files changes, until Ctrl-C (or max_builds builds, for the tests).
+    A change during a build sets the threading.Event cancel: build_fn then
+    raises BuildCancelled and the build starts over.
+    Return the exit status of the last completed build."""
     status = 0
     builds = 0
+    root = os.path.realpath(t.root)
+
+    def names(paths):
+        return ", ".join(os.path.relpath(p, root) for p in paths)
+
     try:
         while True:
             # Files as they were when the build started: an edit made while
-            # it runs triggers another build right after it
-            before = snapshot(dependencies(t))
-            status = build_fn(t)
+            # it runs cancels it, or triggers another build right after it
+            deps = dependencies(t)
+            before = snapshot(deps)
+            cancel, stop, found = threading.Event(), threading.Event(), []
+            poller = threading.Thread(target=_poll, args=(deps, before, interval, cancel, stop, found),
+                                      daemon=True)
+            poller.start()
+            try:
+                status = build_fn(t, cancel)
+                cancelled = False
+            except BuildCancelled:
+                cancelled = True
+            finally:
+                stop.set()
+                poller.join()
             builds += 1
             if max_builds is not None and builds >= max_builds:
                 return status
+            if cancelled:
+                print("ktex: " + _("{files} changed, build cancelled, restarting", files=names(found)),
+                      flush=True)
+                _settle(deps, settle, sleep)
+                continue
             deps = dependencies(t)
             # Files that this build read for the first time: from now on
             current = snapshot(deps)
@@ -115,16 +165,8 @@ def watch(t, build_fn, interval=0.5, settle=0.3, sleep=time.sleep, max_builds=No
                 if diff:
                     break
                 sleep(interval)
-            # Wait until the editor has finished writing
-            prev = snapshot(deps)
-            while True:
-                sleep(settle)
-                cur = snapshot(deps)
-                if cur == prev:
-                    break
-                prev = cur
-            print("ktex: " + _("{files} changed, rebuilding",
-                    files=", ".join(os.path.relpath(p, os.path.realpath(t.root)) for p in diff)), flush=True)
+            _settle(deps, settle, sleep)
+            print("ktex: " + _("{files} changed, rebuilding", files=names(diff)), flush=True)
     except KeyboardInterrupt:
         print(flush=True)
         return status

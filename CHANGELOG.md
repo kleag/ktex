@@ -5,6 +5,10 @@ Notable changes to ktex are listed here. The project follows
 
 ## [Unreleased]
 
+- Watch mode: a change to a watched file while a build runs now cancels that
+  build (the running LaTeX, Biber or BibTeX is terminated, without report or
+  PDF update) and starts a new one, instead of waiting for it to finish.
+
 ## [0.2.0] - 2026-10-15
 
 - Watch mode: `ktex -w` (`--watch`) rebuilds the document whenever one of the

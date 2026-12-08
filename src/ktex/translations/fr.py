@@ -25,6 +25,7 @@ MESSAGES = {
     # watch
     "watching {n} file(s) (Ctrl-C to stop)": "surveillance de {n} fichier(s) (Ctrl-C pour arrêter)",
     "{files} changed, rebuilding": "{files} modifié(s), nouvelle compilation",
+    "{files} changed, build cancelled, restarting": "{files} modifié(s), compilation annulée et relancée",
     # clean
     "would remove {path}": "supprimerait {path}",
     "removed {path}": "supprimé : {path}",

@@ -69,8 +69,10 @@ avec `-recorder` (fichiers `.tex`, classes et paquets locaux, images…), plus
 les bases bibliographiques (même hors du répertoire des sources), lues par
 Biber ou BibTeX hors de TeX. Les fichiers
 de la distribution TeX et ceux produits par la compilation ne sont pas
-surveillés. Les fichiers sont vérifiés deux fois par seconde ; une
-modification faite pendant une compilation en déclenche une autre juste après.
+surveillés. Les fichiers sont vérifiés deux fois par seconde. Une
+modification faite pendant une compilation l'annule : LaTeX, Biber ou BibTeX
+en cours d'exécution est arrêté, aucun rapport n'est écrit, le PDF n'est pas
+touché, et une nouvelle compilation démarre.
 
 Limites : un fichier que le document ne lit pas encore (un nouveau chapitre
 appelé par `\input` mais qui n'existe pas) n'est surveillé qu'une fois qu'une

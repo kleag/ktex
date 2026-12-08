@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 
 from . import logcheck
 from .i18n import _
@@ -23,13 +24,30 @@ RE_RERUN = re.compile(
 MARKER = ".ktex"
 
 
+class BuildCancelled(Exception):
+    """Raised by build() when its cancel event is set (in watch mode: a
+    source file changed while it ran). The running tool has been stopped."""
+
+
+def _stop_on_cancel(proc, cancel):
+    """Terminate proc as soon as cancel is set (run in a thread)."""
+    while proc.poll() is None:
+        if cancel.wait(0.1):
+            proc.terminate()
+            return
+
+
 def step(msg):
     print(f"--- {msg} ---", flush=True)
 
 
-def run_logged(cmd, log_path, env, verbose=False, cwd=None):
+def run_logged(cmd, log_path, env, verbose=False, cwd=None, cancel=None):
     """Run cmd with its output written to log_path: "cmd >& log_path", or,
-    if verbose, also copied as it comes to the terminal: "cmd 2>&1 | tee log_path"."""
+    if verbose, also copied as it comes to the terminal: "cmd 2>&1 | tee log_path".
+    If the threading.Event cancel is set, cmd is terminated and BuildCancelled
+    raised."""
+    if cancel is not None and cancel.is_set():
+        raise BuildCancelled
     out = sys.stdout.buffer
     with open(log_path, "wb") as log:
         try:
@@ -42,17 +60,27 @@ def run_logged(cmd, log_path, env, verbose=False, cwd=None):
             out.write(msg)
             out.flush()
             return 127
+        stopper = None
+        if cancel is not None:
+            stopper = threading.Thread(target=_stop_on_cancel, args=(proc, cancel), daemon=True)
+            stopper.start()
         try:
             if verbose:
                 for chunk in iter(lambda: proc.stdout.read1(65536), b""):
                     out.write(chunk)
                     out.flush()
                     log.write(chunk)
-            return proc.wait()
+            status = proc.wait()
         except KeyboardInterrupt:
             proc.terminate()
             proc.wait()
             raise
+        finally:
+            if stopper is not None:
+                stopper.join()
+        if cancel is not None and cancel.is_set():
+            raise BuildCancelled
+        return status
 
 
 # Files read back by the next pass: if they change, another pass is needed
@@ -124,8 +152,10 @@ def install_atomic(src, dest):
         os.remove(src)
 
 
-def build(t, color=None):
-    """Build target t. Return the exit status (0 if the PDF was produced)."""
+def build(t, color=None, cancel=None):
+    """Build target t. Return the exit status (0 if the PDF was produced).
+    If the threading.Event cancel gets set, the running tool is stopped and
+    BuildCancelled raised, without report and without touching the final PDF."""
     if color is None:
         color = sys.stdout.isatty()
     root = os.path.abspath(t.root)
@@ -153,6 +183,7 @@ def build(t, color=None):
     latex += [*t.engine_args, t.main]
 
     print(f"ktex: {t.main} → {t.pdf} ({engine}, {bdir}/{job}.*)", flush=True)
+    cancelled = False
     try:
         if t.out_of_source:
             mirror_tree(root, bdir)
@@ -171,7 +202,7 @@ def build(t, color=None):
             step(_("Running {engine} (pass {n}{total})", engine=engine, n=npass, total=total))
             before = state_digest(bdir)
             log = os.path.join(bdir, t.log(npass))
-            if run_logged(latex, log, env, t.verbose) != 0:
+            if run_logged(latex, log, env, t.verbose, cancel=cancel) != 0:
                 print(_("ERROR: {engine} failed on pass {n} (output in {log}). Aborting.",
                         engine=engine, n=npass, log=log))
                 return False
@@ -195,7 +226,7 @@ def build(t, color=None):
                             BSTINPUTS=root + sep + env.get("BSTINPUTS", ""))
                 cmd, cwd = ["bibtex", job], bdir
             log = os.path.join(bdir, t.log("bib"))
-            if run_logged(cmd, log, benv, t.verbose, cwd=cwd) != 0:
+            if run_logged(cmd, log, benv, t.verbose, cwd=cwd, cancel=cancel) != 0:
                 print(_("ERROR: {bib} failed (output in {log}). Aborting.", bib=bib, log=log))
                 return 1
 
@@ -230,9 +261,12 @@ def build(t, color=None):
             install_atomic(jobpath + ".synctex.gz", os.path.splitext(t.pdf)[0] + ".synctex.gz")
         print_banner(_("✅ Success: Full compilation process complete!\nFinal file: {pdf}", pdf=t.pdf))
         return 0
+    except BuildCancelled:
+        cancelled = True  # the log is incomplete: no report
+        raise
     finally:
         # Whatever the outcome, summarize errors and warnings with their file:line
-        if os.path.isfile(jobpath + ".log"):
+        if not cancelled and os.path.isfile(jobpath + ".log"):
             step(_("Errors and warnings (details in {report})", report=errors_log))
             try:
                 logcheck.report(jobpath, errors_log, color=color, show_boxes=t.show_boxes)
