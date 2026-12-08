@@ -5,6 +5,8 @@ Notable changes to ktex are listed here. The project follows
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-08
+
 - Watch mode: a change to a watched file while a build runs now cancels that
   build (the running LaTeX, Biber or BibTeX is terminated, without report or
   PDF update) and starts a new one, instead of waiting for it to finish.
@@ -34,6 +36,7 @@ First public release.
 - Messages, help and report in English, or in French depending on the locale
   (`KTEX_LANG` to override).
 
-[Unreleased]: https://github.com/kleag/ktex/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/kleag/ktex/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/kleag/ktex/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/kleag/ktex/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/kleag/ktex/releases/tag/v0.1.0
